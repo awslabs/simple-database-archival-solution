@@ -28,6 +28,9 @@ import {
 	ManagedPolicy,
 	Policy,
 	Effect,
+	ArnPrincipal,
+	CompositePrincipal,
+	PolicyDocument,
 } from 'aws-cdk-lib/aws-iam';
 import { Iam } from '../iam';
 
@@ -534,12 +537,6 @@ export class Apis extends Construct {
 				iamInlinePolicy: [
 					iam.ssmGetParameterPolicy,
 					iam.dynamoDbReadOnlyPolicy,
-					iam.athenaPolicy,
-					iam.s3GetObjectAthenaQueryPolicy,
-					iam.glueCatalogPolicy,
-					iam.glueDatabasePolicy,
-					iam.glueTablePolicy,
-					iam.glueS3BucketPolicy,
 				],
 			},
 			{
@@ -598,12 +595,6 @@ export class Apis extends Construct {
 				iamInlinePolicy: [
 					iam.ssmGetParameterPolicy,
 					iam.dynamoDbReadOnlyPolicy,
-					iam.athenaPolicy,
-					iam.s3GetObjectAthenaQueryPolicy,
-					iam.glueCatalogPolicy,
-					iam.glueDatabasePolicy,
-					iam.glueTablePolicy,
-					iam.glueS3BucketPolicy,
 				],
 			},
 			{
@@ -625,20 +616,54 @@ export class Apis extends Construct {
 			},
 		];
 
+		const sdasApiConstructs: Record<string, DasApiPythonConstruct> = {};
 		for (const val of sdasApis) {
-			new DasApiPythonConstruct(this, val.name, {
-				name: val.name,
-				runtime: val.runtime,
-				handler: val.handler,
-				index: val.index,
-				entry: val.entry,
-				timeout: val.timeout,
-				environment: val.environment,
-				routePath: val.routePath,
-				methods: val.methods,
-				api: val.api,
-				iamInlinePolicy: val.iamInlinePolicy,
-			});
+			sdasApiConstructs[val.name] = new DasApiPythonConstruct(
+				this,
+				val.name,
+				{
+					name: val.name,
+					runtime: val.runtime,
+					handler: val.handler,
+					index: val.index,
+					entry: val.entry,
+					timeout: val.timeout,
+					environment: val.environment,
+					routePath: val.routePath,
+					methods: val.methods,
+					api: val.api,
+					iamInlinePolicy: val.iamInlinePolicy,
+				}
+			);
+		}
+
+		// The SQL Query Editor Lambdas have no Athena or Glue permissions of
+		// their own. They assume this role per request with an STS session
+		// policy scoped to the Glue database of the archive being queried.
+		const athenaQueryFunctions = ['AthenaQuery', 'AthenaQueryFull'].map(
+			(name) => sdasApiConstructs[name].lambdaFunction
+		);
+		const athenaQueryScopedRole = new Role(this, 'AthenaQueryScopedRole', {
+			assumedBy: new CompositePrincipal(
+				...athenaQueryFunctions.map(
+					(fn) => new ArnPrincipal(fn.role!.roleArn)
+				)
+			),
+			description:
+				'Assumed by the SQL Query Editor Lambdas with a per-archive session policy',
+			maxSessionDuration: cdk.Duration.hours(1),
+			inlinePolicies: {
+				AthenaQueryScopedPolicy: new PolicyDocument({
+					statements: iam.athenaQueryScopedRolePolicy,
+				}),
+			},
+		});
+		for (const fn of athenaQueryFunctions) {
+			athenaQueryScopedRole.grantAssumeRole(fn.role!);
+			fn.addEnvironment(
+				'ATHENA_QUERY_ROLE_ARN',
+				athenaQueryScopedRole.roleArn
+			);
 		}
 	}
 }

@@ -31,6 +31,7 @@ export class Iam extends Construct {
 	public readonly glueCatalogPolicy: PolicyStatement;
 	public readonly glueDatabasePolicy: PolicyStatement;
 	public readonly glueTablePolicy: PolicyStatement;
+	public readonly athenaQueryScopedRolePolicy: Array<PolicyStatement>;
 	public readonly glueS3BucketPolicy: PolicyStatement;
 	public readonly awsGluePolicy: PolicyStatement;
 	public readonly stateMachinePolicy: PolicyStatement;
@@ -355,6 +356,68 @@ export class Iam extends Construct {
 			],
 			resources: [`arn:aws:glue:${awsRegion}:${awsAccountId}:table/*`],
 		});
+
+		// Upper bound of the permissions available to SQL Query Editor queries.
+		// At runtime the query Lambdas assume the role holding these statements
+		// with an STS session policy that further restricts Glue access to the
+		// Glue database of the archive being queried.
+		this.athenaQueryScopedRolePolicy = [
+			new iam.PolicyStatement({
+				actions: [
+					'athena:GetWorkGroup',
+					'athena:StartQueryExecution',
+					'athena:GetQueryExecution',
+					'athena:GetQueryResults',
+					'athena:StopQueryExecution',
+				],
+				resources: [
+					`arn:aws:athena:${awsRegion}:${awsAccountId}:workgroup/sdas`,
+				],
+			}),
+			new iam.PolicyStatement({
+				actions: [
+					'glue:GetDatabase',
+					'glue:GetTable',
+					'glue:GetTables',
+					'glue:GetPartition',
+					'glue:GetPartitions',
+					'glue:BatchGetPartition',
+					'glue:CreateTable',
+					'glue:UpdateTable',
+					'glue:DeleteTable',
+				],
+				// SDAS archive databases are named {archive_id}-{database}-database
+				resources: [
+					`arn:aws:glue:${awsRegion}:${awsAccountId}:catalog`,
+					`arn:aws:glue:${awsRegion}:${awsAccountId}:database/*-database`,
+					`arn:aws:glue:${awsRegion}:${awsAccountId}:table/*-database/*`,
+				],
+			}),
+			new iam.PolicyStatement({
+				actions: [
+					's3:GetBucketLocation',
+					's3:ListBucket',
+					's3:ListBucketMultipartUploads',
+				],
+				resources: [
+					athenaTempBucket.bucket.bucketArn,
+					archiveDataBucket.bucket.bucketArn,
+				],
+			}),
+			new iam.PolicyStatement({
+				actions: [
+					's3:GetObject',
+					's3:PutObject',
+					's3:AbortMultipartUpload',
+					's3:ListMultipartUploadParts',
+				],
+				resources: [`${athenaTempBucket.bucket.bucketArn}/*`],
+			}),
+			new iam.PolicyStatement({
+				actions: ['s3:GetObject'],
+				resources: [`${archiveDataBucket.bucket.bucketArn}/*`],
+			}),
+		];
 
 		this.glueS3BucketPolicy = new iam.PolicyStatement({
 			actions: [

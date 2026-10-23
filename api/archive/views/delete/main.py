@@ -106,6 +106,17 @@ def lambda_handler(event, context):
 
         # Delete the view (table) from Glue catalog
         try:
+            # Only views may be deleted; archived tables must not be removed
+            table = glue.get_table(
+                DatabaseName=glue_database_name,
+                Name=view_name
+            )['Table']
+            if table.get('TableType') != 'VIRTUAL_VIEW':
+                return build_response(400, json.dumps({
+                    "error": "Not a view",
+                    "message": f"'{view_name}' is not a view and cannot be deleted"
+                }))
+
             glue.delete_table(
                 DatabaseName=glue_database_name,
                 Name=view_name

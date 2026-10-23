@@ -22,6 +22,13 @@ import traceback
 
 from decimal import Decimal
 
+from query_guard import (
+    QueryNotAllowedError,
+    STATEMENT_KIND_VIEW_DDL,
+    get_scoped_session,
+    validate_sql,
+)
+
 # region Logging
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 logger = logging.getLogger()
@@ -34,7 +41,6 @@ else:
     logging.basicConfig(level=LOG_LEVEL)
 # endregion
 
-client = boto3.client('athena')
 ssm = boto3.client('ssm')
 dynamodb = boto3.client('dynamodb')
 
@@ -180,8 +186,10 @@ def lambda_handler(event, context):
         # Database name is constructed from archive_id and database name
         database = f'{archive_id}-{database_name}-database'
 
-        # Fetch views from Glue catalog
-        glue = boto3.client('glue')
+        # Glue and Athena calls use credentials scoped by an STS session
+        # policy to this archive's Glue database. Views are listed with
+        # read-only credentials before the statement type is known.
+        glue = get_scoped_session(archive_id, database).client('glue')
         views = []
         try:
             next_token = None
@@ -218,6 +226,21 @@ def lambda_handler(event, context):
             table_details,
             views
         )
+
+        try:
+            statement_kind = validate_sql(transformed_sql, database)
+        except QueryNotAllowedError as not_allowed:
+            logger.warning(f"Rejected SQL statement: {str(not_allowed)}")
+            return build_response(403, json.dumps({
+                "error": "Query not allowed",
+                "message": str(not_allowed)
+            }))
+
+        client = get_scoped_session(
+            archive_id,
+            database,
+            allow_view_ddl=statement_kind == STATEMENT_KIND_VIEW_DDL
+        ).client('athena')
 
         response = client.start_query_execution(
             QueryString=transformed_sql,

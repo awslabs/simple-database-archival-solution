@@ -20,6 +20,13 @@ import os
 import traceback
 import re
 
+from query_guard import (
+    QueryNotAllowedError,
+    STATEMENT_KIND_VIEW_DDL,
+    get_scoped_session,
+    validate_sql,
+)
+
 # region Logging
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 logger = logging.getLogger()
@@ -30,7 +37,6 @@ else:
     logging.basicConfig(level=LOG_LEVEL)
 # endregion
 
-athena = boto3.client('athena')
 ssm = boto3.client('ssm')
 dynamodb = boto3.client('dynamodb')
 
@@ -164,8 +170,10 @@ def lambda_handler(event, context):
 
         glue_database_name = f'{archive_id}-{database_name}-database'
 
-        # Fetch views from Glue catalog
-        glue = boto3.client('glue')
+        # Glue and Athena calls use credentials scoped by an STS session
+        # policy to this archive's Glue database. Views are listed with
+        # read-only credentials before the statement type is known.
+        glue = get_scoped_session(archive_id, glue_database_name).client('glue')
         views = []
         try:
             views_next_token = None
@@ -195,7 +203,23 @@ def lambda_handler(event, context):
 
         # If query_execution_id is provided, skip execution and fetch results
         # This is for pagination - reusing the same query execution
-        if not query_execution_id:
+        if query_execution_id:
+            athena = get_scoped_session(archive_id, glue_database_name).client('athena')
+
+            # Only return results of queries run by the SQL Query Editor
+            # against this archive's database
+            query_execution = athena.get_query_execution(
+                QueryExecutionId=query_execution_id
+            )["QueryExecution"]
+            execution_database = query_execution.get(
+                "QueryExecutionContext", {}).get("Database", "")
+            if (query_execution.get("WorkGroup") != 'sdas'
+                    or execution_database.lower() != glue_database_name.lower()):
+                return build_response(403, json.dumps({
+                    "error": "Query not allowed",
+                    "message": "Query execution does not belong to this archive"
+                }))
+        else:
             # Transform table names in SQL before execution
             # Views are passed so they won't be transformed
             transformed_sql = transform_table_names(
@@ -205,6 +229,21 @@ def lambda_handler(event, context):
                 table_details,
                 views
             )
+
+            try:
+                statement_kind = validate_sql(transformed_sql, glue_database_name)
+            except QueryNotAllowedError as not_allowed:
+                logger.warning(f"Rejected SQL statement: {str(not_allowed)}")
+                return build_response(403, json.dumps({
+                    "error": "Query not allowed",
+                    "message": str(not_allowed)
+                }))
+
+            athena = get_scoped_session(
+                archive_id,
+                glue_database_name,
+                allow_view_ddl=statement_kind == STATEMENT_KIND_VIEW_DDL
+            ).client('athena')
 
             # Get S3 bucket for Athena results
             bucket_param = ssm.get_parameter(

@@ -39,6 +39,8 @@ export interface DasApiPythonConstructProps extends cdk.StackProps {
 const defaultProps: Partial<DasApiPythonConstruct> = {};
 
 export class DasApiPythonConstruct extends Construct {
+	public readonly lambdaFunction: lambdaPython.PythonFunction;
+
 	constructor(
 		parent: Construct,
 		name: string,
@@ -61,6 +63,7 @@ export class DasApiPythonConstruct extends Construct {
 				environment: props.environment,
 			}
 		);
+		this.lambdaFunction = lambdaPythonFunction;
 
 		new ApiGatewayV2LambdaConstruct(this, props.name + 'ApiGateway', {
 			lambdaFn: lambdaPythonFunction,

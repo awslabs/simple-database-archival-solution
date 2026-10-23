@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## Unreleased
+
+### Security
+
+- **SQL Query Editor scoped to the archive's Glue database**: `/api/archive/query` and `/api/archive/query-full` no longer hold account-wide Glue/Athena permissions. Each request assumes a dedicated role with an STS session policy limited to the queried archive's Glue database, so references to other databases are denied by IAM.
+- **Statement allowlist**: the query editor accepts a single `SELECT`, `WITH`, `VALUES`, `SHOW`, `DESCRIBE`, `CREATE [OR REPLACE] VIEW` or `DROP VIEW` statement. Other DDL/DML (e.g. `DROP TABLE`, `ALTER TABLE`, `CREATE TABLE AS`) and references to other databases are rejected with HTTP 403.
+- `/api/archive/query-full` only returns results for query executions in the `sdas` workgroup against the archive's database.
+- `/api/archive/views/delete` only deletes views, not archived tables.
+
 ## 1.5.0 (2025-12-22)
 
 ### Features
