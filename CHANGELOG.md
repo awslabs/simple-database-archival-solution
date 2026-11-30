@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
-## Unreleased
+## 1.5.1 (2026-11-30)
+
+**Upgrade:** All deployments of v1.5.0 and earlier should update to this release and redeploy the CDK stack. The fix takes effect only after the IAM roles and Lambda functions are redeployed.
 
 ### Security
 
